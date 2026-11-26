@@ -1,0 +1,3 @@
+- insert:
+    - id: remote-web-gateway
+      name: dsh-remote-web-gateway

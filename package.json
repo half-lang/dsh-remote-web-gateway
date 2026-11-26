@@ -1,0 +1,16 @@
+{
+  "name": "dsh-remote-web-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "repository": {"type": "git", "url": "git+https://github.com/half-lang/dsh-remote-web-gateway.git"},
+  "type": "module",
+  "description": "Password-protected access to the current DeepSeek Harness desktop instance through a user-managed HTTPS tunnel.",
+  "exports": {".": "./index.js", "./client": "./client.js", "./locale/*.json": "./locale/*.json", "./icon": "./icon.svg"},
+  "files": ["index.js", "gateway.js", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md", "README.zh.md", "LICENSE"],
+  "dsh": {
+    "bundle": {"patch": "./cordis.patch.yml"},
+    "client": {"platform": "web", "immediately": true, "inject": ["@deepseek-ai/dsh-client-ui-plugin-manager", "@deepseek-ai/dsh-client-locale"]}
+  },
+  "scripts": {"test": "node --test"}
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Remote web gateway",
+    "description": "Configure the public HTTPS URL and local tunnel target for password-protected access to this DeepSeek Harness instance."
+  }
+}

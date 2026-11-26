@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "远程 Web 网关",
+    "description": "配置公网 HTTPS 网址和本地隧道目标，通过自管隧道访问此 DeepSeek Harness 实例，并使用密码保护访问。"
+  }
+}
