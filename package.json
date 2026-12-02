@@ -1,6 +1,6 @@
 {
   "name": "dsh-remote-web-gateway",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "license": "MIT",
   "repository": {"type": "git", "url": "git+https://github.com/half-lang/dsh-remote-web-gateway.git"},

@@ -66,7 +66,9 @@ test('gateway login, origin checks, upstream refresh, upgrade and revocation', {
     method: 'POST', body: new URLSearchParams({username: user, password: pass}).toString(),
     headers: { origin, 'content-type': 'application/x-www-form-urlencoded', ...headers },
   });
-  assert.match((await call(gateway.port, '/')).body, /<form/);
+  const loginPage = await call(gateway.port, '/');
+  assert.match(loginPage.body, /<form/);
+  assert.equal(loginPage.headers['referrer-policy'], 'same-origin');
   const externalNavigation = {'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document'};
   assert.match((await call(gateway.port, '/', {headers: externalNavigation})).body, /<form/);
   assert.equal((await call(gateway.port, '/api/x', {headers: externalNavigation})).status, 403);
@@ -74,6 +76,7 @@ test('gateway login, origin checks, upstream refresh, upgrade and revocation', {
   assert.equal((await call(gateway.port, '/', {headers: {host: 'wrong.test'}})).status, 403);
   assert.equal((await call(gateway.port, '/', {headers: {'x-forwarded-proto': 'http'}})).status, 403);
   assert.equal((await auth('owner', password, {origin: 'https://wrong.test'})).status, 403);
+  assert.equal((await auth('owner', password, {origin: 'null'})).status, 403);
   assert.equal((await auth('owner', 'wrong')).status, 401);
   const login = await auth('owner', password);
   assert.equal(login.status, 303);

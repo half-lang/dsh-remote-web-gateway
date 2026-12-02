@@ -86,7 +86,7 @@ function text(res, status, body = '') {
 }
 
 function loginPage(res, status = 200) {
-  res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'", 'referrer-policy': 'no-referrer' });
+  res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'", 'referrer-policy': 'same-origin' });
   res.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DSH 远程登录</title><style>:root{color-scheme:light dark}body{font:16px system-ui;max-width:24rem;margin:10vh auto;padding:1rem}form,label{display:grid;gap:.5rem}form{gap:1rem}input,button{box-sizing:border-box;font:inherit;padding:.7em}</style><h1>DSH 远程登录</h1>${status === 401 ? '<p role="alert">账号或密码不正确。</p>' : ''}<form method="post" action="${loginPath}"><label>账号<input name="username" autocomplete="username" required maxlength="64"></label><label>密码<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button>登录</button></form></html>`);
 }
 
