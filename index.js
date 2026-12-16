@@ -1,7 +1,7 @@
 import { createUpstreamAuth, normalizeOrigin, passwordRecord, readBody, startGateway } from './gateway.js';
 
 export const name = 'remote-web-gateway';
-export const inject = ['webServer', 'connection', 'credentials'];
+export const inject = ['webServer', 'connection', 'connection.authentication', 'credentials'];
 
 const recordKey = 'remote-web-gateway/account';
 const defaults = { enabled: false, publicUrl: '', port: 18081, username: '' };
@@ -38,9 +38,9 @@ export async function apply(ctx) {
   let error;
   let serial = Promise.resolve();
   let disposed = false;
-  const getAuth = createUpstreamAuth(ctx.connection, () => ctx.webServer.port);
+  const openSession = createUpstreamAuth(ctx.connection, () => ctx.webServer.port);
 
-  const start = next => startGateway({ ...next, getAuth });
+  const start = next => startGateway({ ...next, openSession });
   const status = () => ({
     enabled: state.enabled, publicUrl: state.publicUrl, port: state.port,
     username: state.username, configured: !!state.password, running: !!current, error: error ?? '',
@@ -68,10 +68,10 @@ export async function apply(ctx) {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact', path: '/remote-web-gateway/admin',
-    async handler(req, res) {
-      const admission = ctx.connection.admit(req);
-      if ('rejection' in admission) return json(res, admission.rejection, { error: 'Sign in to the local DSH instance first.' });
-      if (admission.peer.id !== ctx.connection.browserPeer.id || req.headers['x-dsh-remote-admin'] !== '1' || Object.keys(req.headers).some(key => key === 'forwarded' || key.startsWith('x-forwarded-'))) {
+    auth: 'required',
+    async handler(req, res, peer) {
+      if (!peer) return json(res, 401, { error: 'Sign in to the local DSH instance first.' });
+      if (peer.principal?.kind !== 'owner' || req.headers['x-dsh-remote-admin'] !== '1' || Object.keys(req.headers).some(key => key === 'forwarded' || key.startsWith('x-forwarded-'))) {
         return json(res, 403, { error: 'Open the settings in the local DSH instance.' });
       }
       if (req.method === 'GET') { await serial; return json(res, 200, status()); }

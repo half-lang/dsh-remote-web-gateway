@@ -34,32 +34,34 @@ function upgrade(port, headers) {
   });
 }
 
-test('gateway login, origin checks, upstream refresh, upgrade and revocation', { timeout: 15000 }, async t => {
-  let token = 0;
-  let accepted = '';
+test('gateway login, provider admission, upgrade and revocation', { timeout: 15000 }, async t => {
+  let provider;
+  const peers = [];
   let upstreamHeaders;
-  let time = 0;
   const upstream = createServer(async (req, res) => {
-    if (req.url === '/?token=fake') {
-      accepted = `dsh-auth-fake=v1.${++token}.signature`;
-      res.writeHead(303, { 'set-cookie': `${accepted}; Path=/; HttpOnly`, location: './' }).end();
-      return;
-    }
     upstreamHeaders = req.headers;
     for await (const _ of req) { /* consume request body */ }
-    if (req.headers.cookie !== accepted) return res.writeHead(401).end();
+    if (!provider.authenticate(req)) return res.writeHead(401).end();
     res.writeHead(200, { 'set-cookie': 'dsh-auth-fake=never-forward' }).end('DSH');
   });
   upstream.on('upgrade', (req, socket) => {
-    assert.equal(req.headers.cookie, accepted);
+    assert.equal(provider.authenticate(req), peers[0]);
     assert.equal(req.headers.origin, `http://127.0.0.1:${upstream.address().port}`);
     socket.on('end', () => socket.destroy());
     socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
   });
   await once(upstream.listen(0, '127.0.0.1'), 'listening');
   t.after(() => { upstream.close(); upstream.closeAllConnections(); });
-  const getAuth = createUpstreamAuth({authenticatedUrl: base => `${base}?token=fake`}, () => upstream.address().port, { now: () => time, refreshMs: 100 });
-  const gateway = await startGateway({port: 0, publicUrl: origin, username: 'owner', password: await passwordRecord(password), getAuth});
+  const openSession = createUpstreamAuth({
+    authentication: { register(p) { provider = p; } },
+    createPeer({principal}) {
+      const ac = new AbortController();
+      const peer = { principal, signal: ac.signal, dispose: async () => ac.abort() };
+      peers.push(peer);
+      return peer;
+    },
+  }, () => upstream.address().port);
+  const gateway = await startGateway({port: 0, publicUrl: origin, username: 'owner', password: await passwordRecord(password), openSession});
   t.after(() => gateway.close());
   const loginPath = '/remote-web-gateway/login';
   const auth = (user, pass, headers = {}) => call(gateway.port, loginPath, {
@@ -86,19 +88,19 @@ test('gateway login, origin checks, upstream refresh, upgrade and revocation', {
   const initial = await call(gateway.port, '/', {headers});
   assert.equal(initial.body, 'DSH');
   assert.equal(initial.headers['set-cookie'], undefined);
-  assert.equal(token, 1);
+  assert.equal(peers.length, 1);
+  assert.equal(upstreamHeaders.cookie, undefined);
+  assert.equal(provider.authenticate({headers: new Headers(upstreamHeaders)}), peers[0]);
+  assert.equal(provider.authenticate({headers: {...upstreamHeaders,host:'wrong.test'}}), undefined);
   assert.equal((await call(gateway.port, '/remote-web-gateway/admin', {headers})).status, 403);
   assert.equal((await call(gateway.port, '/?token=fake', {headers})).status, 403);
   assert.equal((await call(gateway.port, '/connect', {headers})).status, 403);
   assert.equal((await call(gateway.port, '/api/x', {method: 'POST', headers})).status, 403);
   assert.equal((await call(gateway.port, '/api/x', {method: 'POST', headers: {...headers, origin}, body: 'test'})).status, 200);
   assert.equal(upstreamHeaders.origin, `http://127.0.0.1:${upstream.address().port}`);
-  time = 101;
+  const first = upstreamHeaders;
   assert.equal((await call(gateway.port, '/', {headers})).status, 200);
-  assert.equal(token, 2);
-  accepted = 'revoked';
-  assert.equal((await call(gateway.port, '/', {headers})).status, 200);
-  assert.equal(token, 3);
+  assert.equal(peers.length, 1);
   assert.equal((await upgrade(gateway.port, {cookie, origin: 'https://wrong.test'})).status, 403);
   assert.equal((await upgrade(gateway.port, {})).status, 401);
   const session = await upgrade(gateway.port, headers);
@@ -107,5 +109,7 @@ test('gateway login, origin checks, upstream refresh, upgrade and revocation', {
   const closed = once(session.socket, 'close');
   assert.equal((await call(gateway.port, '/remote-web-gateway/logout', {method: 'POST', headers: {...headers, origin}})).status, 303);
   await closed;
+  assert.equal(peers[0].signal.aborted, true);
+  assert.equal(provider.authenticate({headers:first}), undefined);
   assert.equal((await call(gateway.port, '/api/x', {headers})).status, 401);
 });

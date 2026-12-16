@@ -36,31 +36,33 @@ export function normalizeOrigin(input) {
   return url.origin;
 }
 
-export function createUpstreamAuth(connection, getPort, { now = Date.now, refreshMs = 10 * 60_000 } = {}) {
-  let cached;
-  let pending;
-  return async function getAuth(signal, rejected) {
-    const port = getPort();
-    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('DSH Web listener is unavailable.');
-    if (cached === rejected) cached = undefined;
-    if (cached?.port === port && cached.until > now()) return cached;
-    if (pending?.port === port) return pending.promise;
-    const origin = `http://127.0.0.1:${port}`;
-    const work = { port, promise: undefined };
-    work.promise = (async () => {
-      const url = new URL(connection.authenticatedUrl(`${origin}/`));
-      if (url.origin !== origin || url.pathname !== '/') throw new Error('Unexpected DSH authentication origin.');
-      const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
-      const matches = res.headers.getSetCookie().map(value => value.split(';', 1)[0]).filter(value => /^dsh-auth-[\w-]+=[\w.-]+$/.test(value));
-      await res.body?.cancel();
-      if (res.status !== 303 || matches.length !== 1) throw new Error('DSH authentication exchange failed.');
-      const auth = { port, origin, cookie: matches[0], until: now() + refreshMs };
-      if (pending === work) cached = auth;
-      return auth;
-    })().finally(() => { if (pending === work) pending = undefined; });
-    pending = work;
-    signal?.throwIfAborted();
-    return work.promise;
+// One DSH Peer per verified login. No Desktop or Token-provider cookie is used.
+export function createUpstreamAuth(connection, getPort) {
+  const peers = new Map();
+  connection.authentication.register({
+    authenticate({ headers }) {
+      const get = name => headers instanceof Headers ? headers.get(name) : headers[name];
+      if (get('host') !== `127.0.0.1:${getPort()}`) return;
+      const peer = peers.get(get('authorization'));
+      if (peer && !peer.signal.aborted) return peer;
+    },
+  });
+  return () => {
+    const authorization = `DSH-Gateway ${randomBytes(32).toString('base64url')}`;
+    const peer = connection.createPeer({ principal: { kind: 'owner' }, interactions: 'answer' });
+    peers.set(authorization, peer);
+    return {
+      async getAuth(signal) {
+        signal.throwIfAborted();
+        const port = getPort();
+        if (!Number.isInteger(port) || port < 1 || port > 65535 || peer.signal.aborted || !peers.has(authorization)) throw new Error('Gateway session unavailable.');
+        return { port, origin: `http://127.0.0.1:${port}`, authorization };
+      },
+      dispose() {
+        peers.delete(authorization);
+        return peer.dispose();
+      },
+    };
   };
 }
 
@@ -73,7 +75,7 @@ function upstreamHeaders(req, auth) {
   const headers = cleanHeaders(req.headers, ['cookie', 'authorization', 'forwarded', 'x-dsh-remote-admin', 'referer']);
   for (const key of Object.keys(headers)) if (key.startsWith('x-forwarded-')) delete headers[key];
   headers.host = new URL(auth.origin).host;
-  headers.cookie = auth.cookie;
+  headers.authorization = auth.authorization;
   if (headers.origin !== undefined) headers.origin = auth.origin;
   return headers;
 }
@@ -97,7 +99,7 @@ function routeOf(req, external) {
   return target;
 }
 
-export async function startGateway({ port, publicUrl, username, password, getAuth }) {
+export async function startGateway({ port, publicUrl, username, password, openSession }) {
   const external = normalizeOrigin(publicUrl);
   const authority = new URL(external).host;
   const sessions = new Map();
@@ -121,7 +123,7 @@ export async function startGateway({ port, publicUrl, username, password, getAut
     const key = values[0].slice(cookieName.length + 1);
     const entry = sessions.get(key);
     if (entry && entry.expires > Date.now()) return [key, entry];
-    sessions.delete(key);
+    if (entry) revoke(key);
   }
 
   function revoke(key) {
@@ -130,6 +132,7 @@ export async function startGateway({ port, publicUrl, username, password, getAut
     sessions.delete(key);
     clearTimeout(entry.timer);
     for (const close of entry.closers) close();
+    void Promise.resolve(entry.upstream.dispose()).catch(() => {});
   }
 
   async function dispatch(req, res) {
@@ -161,10 +164,12 @@ export async function startGateway({ port, publicUrl, username, password, getAut
         const previous = sessionFor(req);
         if (previous) revoke(previous[0]);
         if (sessions.size >= 32) revoke(sessions.keys().next().value);
+        if (res.destroyed || !server.listening) return;
+        const upstream = openSession();
         const id = randomBytes(32).toString('base64url');
         const timer = setTimeout(() => revoke(id), sessionSeconds * 1000);
         timer.unref();
-        sessions.set(id, { expires: Date.now() + sessionSeconds * 1000, timer, closers: new Set() });
+        sessions.set(id, { upstream, expires: Date.now() + sessionSeconds * 1000, timer, closers: new Set() });
         res.writeHead(303, { location: '/', 'cache-control': 'no-store', 'set-cookie': `${cookieName}=${id}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${sessionSeconds}` });
         return res.end();
       } finally { checking = false; }
@@ -197,13 +202,8 @@ export async function startGateway({ port, publicUrl, username, password, getAut
       else outgoing.end();
     });
     try {
-      let auth = await getAuth(abort.signal);
-      let upstream = await send(auth, true);
-      if (upstream.statusCode === 401 && ['GET', 'HEAD'].includes(req.method) && !req.headers['content-length'] && !req.headers['transfer-encoding']) {
-        upstream.resume();
-        auth = await getAuth(abort.signal, auth);
-        upstream = await send(auth, false);
-      }
+      const auth = await session[1].upstream.getAuth(abort.signal);
+      const upstream = await send(auth, true);
       const headers = cleanHeaders(upstream.headers, ['set-cookie', 'www-authenticate']);
       headers['cache-control'] = 'no-store';
       res.writeHead(upstream.statusCode, headers);
@@ -232,7 +232,7 @@ export async function startGateway({ port, publicUrl, username, password, getAut
     const close = () => { abort.abort(); socket.destroy(); };
     session[1].closers.add(close);
     socket.once('close', () => { abort.abort(); session[1].closers.delete(close); });
-    void getAuth(abort.signal).then(auth => {
+    void session[1].upstream.getAuth(abort.signal).then(auth => {
       abort.signal.throwIfAborted();
       const headers = { ...upstreamHeaders(req, auth), connection: 'Upgrade', upgrade: 'websocket' };
       const outgoing = request({ hostname: '127.0.0.1', port: auth.port, path: target.pathname + target.search, method: 'GET', headers, signal: abort.signal });
@@ -240,7 +240,6 @@ export async function startGateway({ port, publicUrl, username, password, getAut
       outgoing.once('error', () => { if (!socket.destroyed) deny('502 Bad Gateway'); });
       outgoing.once('response', response => {
         response.resume();
-        if (response.statusCode === 401 && !abort.signal.aborted) void getAuth(abort.signal, auth).catch(() => {});
         deny('502 Bad Gateway');
       });
       outgoing.once('upgrade', (response, upstream, upstreamHead) => {

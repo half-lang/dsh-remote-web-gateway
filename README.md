@@ -8,7 +8,7 @@ Access your running DeepSeek Harness (DSH) Desktop instance from another device 
 
 ## Requirements
 
-- DSH Desktop with local plugin installation. The plugin was developed against `0.2.2-rc.5` on Windows. Other versions and platforms have not been verified.
+- Gateway 0.2.8 targets DSH Desktop `0.3.0-rc.2` on Windows (`engines.dsh: ^0.3.0-rc.2`). Older DSH installations should stay on the previous release. Restart DSH after updating a linked checkout.
 - An HTTPS tunnel or reverse proxy on the DSH machine that can route plain HTTP to a loopback port and relay WebSocket upgrades.
 - A dedicated public HTTPS origin with a valid certificate. Include the public port if it is nonstandard and use the root path `/`.
 
@@ -41,7 +41,7 @@ Keep both DSH Desktop and the tunnel running. The gateway binds to IPv4 loopback
 
 The gateway stores a salted scrypt password verifier in DSH’s credential store. A successful login issues a separate `Secure`, `HttpOnly`, `SameSite=Strict` browser session that expires after 12 hours. Use `/remote-web-gateway/logout` on the public origin to sign out. Saving settings, disabling the gateway, or restarting DSH ends existing remote sessions. Sign in again after a restart using the same account.
 
-The gateway establishes upstream authentication through DSH’s launch-token exchange over loopback, keeps the resulting credential in process memory, and refreshes it automatically. Setup and renewal require no manual DSH cookie export. The tunnel target stays fixed across DSH restarts. Keep the public endpoint on HTTPS and limit its audience to trusted users. Configure the gateway from the local DSH Desktop window.
+The gateway uses DSH’s ConnectionAuthentication provider interface. Each verified login receives a separate in-memory Peer for HTTP and WebSocket access. Logout removes its authorization and releases the Peer. No manual DSH cookie export is needed. The tunnel target stays fixed across DSH restarts. Keep the public endpoint on HTTPS and limit its audience to trusted users. Configure the gateway from the local DSH Desktop window.
 
 ## Troubleshooting
 
@@ -55,6 +55,6 @@ The gateway establishes upstream authentication through DSH’s launch-token exc
 
 ## Development and license
 
-Run `npm test` from the project directory. The integration tests use ephemeral loopback listeners and a simulated DSH upstream. They cover configuration, login, upstream authentication refresh, WebSocket forwarding, and logout. Test your chosen tunnel with a remote browser before relying on it.
+Run `npm test` from the project directory. The integration tests use ephemeral loopback listeners and a simulated DSH upstream. They cover configuration, login, provider admission, WebSocket forwarding, and logout. Test your chosen tunnel with a remote browser before relying on it.
 
 [MIT license](LICENSE)

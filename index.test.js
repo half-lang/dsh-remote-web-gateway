@@ -6,10 +6,10 @@ import { apply } from './index.js';
 
 test('fresh admin setup is authenticated, opt-in, and preserves settings on bind failure', { timeout: 15000 }, async t => {
   const effects = [];
-  const owner = { id: 'browser' };
+  const owner = { id: 'desktop', principal: { kind: 'owner' } };
   let record;
   let handler;
-  const application = createServer((req, res) => { void handler(req, res); });
+  const application = createServer((req, res) => { void handler(req, res, req.headers.cookie === 'mock-owner=1' ? owner : undefined); });
   const occupied = createServer();
   await Promise.all([once(application.listen(0, '127.0.0.1'), 'listening'), once(occupied.listen(0, '127.0.0.1'), 'listening')]);
   t.after(async () => {
@@ -19,10 +19,9 @@ test('fresh admin setup is authenticated, opt-in, and preserves settings on bind
   });
   await apply({
     effect(callback) { effects.push(callback()); },
-    webServer: { port: application.address().port, register(route) { handler = route.handler; return () => {}; } },
+    webServer: { port: application.address().port, register(route) { assert.equal(route.auth, 'required'); handler = route.handler; return () => {}; } },
     connection: {
-      browserPeer: owner,
-      admit(req) { return req.headers.cookie === 'mock-owner=1' ? { peer: owner } : { rejection: 401 }; },
+      authentication: { register() {} },
     },
     credentials: {
       async readRecord() { return record; },
